@@ -105,14 +105,14 @@ sudo apt install -y podman skopeo python3
 **Option 1: one-liner**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<your-username>/podup/main/podup.py -o /tmp/podup
+curl -fsSL https://raw.githubusercontent.com/BxtGeek/podup/main/podup.py -o /tmp/podup
 sudo install -m 755 /tmp/podup /usr/local/bin/podup
 ```
 
 **Option 2: clone and run the installer**
 
 ```bash
-git clone https://github.com/<your-username>/podup.git
+git clone https://github.com/BxtGeek/podup.git
 cd podup
 sudo ./install.sh                  # installs to /usr/local/bin/podup
 # or: PREFIX=$HOME/.local ./install.sh   # no root needed
