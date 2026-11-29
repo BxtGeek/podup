@@ -1,5 +1,9 @@
 # podup
 
+<p align="center">
+  <img src="banner-terminal.svg" alt="podup" width="100%">
+</p>
+
 Check and update your Podman container images from the terminal.
 
 `podup` compares the image each container is running against what the registry
