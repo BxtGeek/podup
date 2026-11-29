@@ -37,7 +37,7 @@ dependencies, built for homelabs that run Podman (with or without compose).
 - Detects containers still running an old image after a new one was pulled
 - Parallel checks, colored output, spinners, and a summary
 - Confirmation prompt by default; `--yes` for unattended use
-- Optional cleanup of dangling images with `--prune`
+- Optional cleanup: `--prune` removes dangling images, `--prune-unused` / `podup clean` removes every image no container uses
 
 ## How it works
 
@@ -105,14 +105,14 @@ sudo apt install -y podman skopeo python3
 **Option 1: one-liner**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BxtGeek/podup/main/podup.py -o /tmp/podup
+curl -fsSL https://raw.githubusercontent.com/<your-username>/podup/main/podup.py -o /tmp/podup
 sudo install -m 755 /tmp/podup /usr/local/bin/podup
 ```
 
 **Option 2: clone and run the installer**
 
 ```bash
-git clone https://github.com/BxtGeek/podup.git
+git clone https://github.com/<your-username>/podup.git
 cd podup
 sudo ./install.sh                  # installs to /usr/local/bin/podup
 # or: PREFIX=$HOME/.local ./install.sh   # no root needed
@@ -140,6 +140,11 @@ podup update                      # update everything outdated (asks first)
 podup update jellyfin             # update one container
 podup update -y --prune           # no prompt, then remove dangling images
 podup update --rebuild homepage   # rebuild a locally built compose image too
+podup update -y --prune-unused    # update, then remove all images no container uses
+
+podup clean --dry-run             # list images no container uses, remove nothing
+podup clean                       # remove them (asks first)
+podup clean --keep node --keep postgres   # but never touch names containing these
 ```
 
 | Option | Applies to | Meaning |
@@ -147,10 +152,40 @@ podup update --rebuild homepage   # rebuild a locally built compose image too
 | `-a`, `--all` | check, update | include stopped containers |
 | `-y`, `--yes` | update | skip the confirmation prompt |
 | `--rebuild` | update | also rebuild `localhost/` images defined in compose files |
-| `--prune` | update | run `podman image prune -f` afterwards |
+| `--prune` | update | run `podman image prune -f` afterwards (dangling images only) |
+| `--prune-unused` | update | afterwards, remove every image no container uses (asks first unless `--yes`) |
+| `--keep TEXT` | update, clean | never remove images whose name contains `TEXT`; repeatable |
+| `--dry-run` | clean | only list what would be removed |
 
 Set `NO_COLOR=1` to disable colors. Colors and spinners also turn off automatically when
 the output is piped or redirected.
+
+### Cleaning up unused images
+
+Each update leaves the previous image behind as an untagged (`<none>`) image. `--prune`
+removes those. `podup clean` (or `update --prune-unused`) goes further and removes every
+image that no container references, including stopped containers.
+
+```
+ ▸ Unused images
+   <none> 336e01b17f5a                1.6 GB
+   postgres:18.6                      464.0 MB
+   ghcr.io/bewcloud/bewcloud:v4.24.0  415.0 MB
+
+   3 image(s), up to 2.4 GB (shared layers may free less)
+```
+
+Things to know before using it:
+
+- An image counts as "in use" only while a container exists for it. If you ran
+  `podman-compose down`, that stack's containers are gone and its images become
+  "unused". They are re-pulled on the next `up`, but use `--keep` to protect them.
+- Base images used to build local images (for example `node:22-alpine`) are unused too.
+  Removing them is harmless but means the next build re-downloads them.
+- Images are removed with plain `podman rmi` (never `-f`). If an image has dependent
+  child images, Podman refuses and `podup` reports it and moves on.
+- Volumes are never touched, only images.
+- Use `podup clean --dry-run` first to see the list.
 
 ### Run it on a schedule (optional)
 
