@@ -241,6 +241,14 @@ def plan_steps(r, rebuild):
     return steps
 
 
+def prune_images():
+    print(f" {cyan(ARROW)} {bold('Cleanup')}")
+    ok, out = step("Pruning dangling images",
+                   lambda: len([x for x in run(["podman", "image", "prune", "-f"]).splitlines() if x.strip()]))
+    if ok:
+        print(dim(f"     {out} image(s) removed"))
+
+
 def update(args):
     banner("update")
     results = check(args.all, args.names or None)
@@ -249,6 +257,9 @@ def update(args):
     todo = [r for r in results if r["status"] in wanted]
     if not todo:
         print(f" {green(OK)} {bold('Everything is up to date.')}\n")
+        if args.prune:
+            prune_images()
+            print()
         return
     names = ", ".join(bold(r["name"]) for r in todo)
     print(f" {yellow(ARROW)} Will update: {names}")
@@ -273,11 +284,8 @@ def update(args):
         (done if all_ok else failed).append(r["name"])
 
     if args.prune:
-        print(f"\n {cyan(ARROW)} {bold('Cleanup')}")
-        ok, out = step("Pruning dangling images",
-                       lambda: len([x for x in run(["podman", "image", "prune", "-f"]).splitlines() if x.strip()]))
-        if ok:
-            print(dim(f"     {out} image(s) removed"))
+        print()
+        prune_images()
 
     print()
     if done:
