@@ -6,7 +6,10 @@
   podup update                   update everything outdated (asks first)
   podup update jellyfin kavita   update specific containers
   podup update --rebuild homepage   rebuild locally built images (compose) too
-  podup update --yes --prune     no prompt, remove old images afterwards
+  podup update --yes --prune     no prompt, remove dangling images afterwards
+  podup update --prune-unused    also remove every image no container uses
+  podup clean --dry-run          list images no container uses (removes nothing)
+  podup clean --keep node        remove unused images, except names containing "node"
 
 Statuses:
   up to date        registry digest matches local image
@@ -249,6 +252,75 @@ def prune_images():
         print(dim(f"     {out} image(s) removed"))
 
 
+def human(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1000
+
+
+def unused_images(keep):
+    """Images that no container (running, stopped or buildah) references."""
+    imgs = json.loads(run(["podman", "images", "--format", "json"]) or "[]")
+    try:
+        ps = run(["podman", "ps", "-a", "--external", "--format", "json"])
+    except RuntimeError:
+        ps = run(["podman", "ps", "-a", "--format", "json"])
+    used = [c.get("ImageID", "") for c in json.loads(ps or "[]")]
+    keep = [k.lower() for k in (keep or [])]
+    out = []
+    for img in imgs:
+        iid = img.get("Id", "")
+        if any(u and (iid.startswith(u) or u.startswith(iid)) for u in used):
+            continue
+        names = [n for n in (img.get("Names") or img.get("RepoTags") or []) if n]
+        if any(k in n.lower() for k in keep for n in names):
+            continue
+        out.append({"id": iid, "names": names, "size": img.get("Size", 0)})
+    # untagged (dangling) first so their parents can be removed afterwards
+    return sorted(out, key=lambda i: (bool(i["names"]), -(i["size"] or 0)))
+
+
+def clean_unused(keep, yes, dry_run):
+    print(f" {cyan(ARROW)} {bold('Unused images')}")
+    imgs = unused_images(keep)
+    if not imgs:
+        print(f"   {green(OK)} nothing to remove\n")
+        return
+    labels = [", ".join(short(n) for n in i["names"]) or f"<none> {i['id'][:12]}" for i in imgs]
+    w = max(len(x) for x in labels)
+    for label, i in zip(labels, imgs):
+        print(f"   {label.ljust(w)}  {dim(human(i['size']))}")
+    total = sum(i["size"] or 0 for i in imgs)
+    print(dim(f"\n   {len(imgs)} image(s), up to {human(total)} (shared layers may free less)\n"))
+    if dry_run:
+        print(dim("   dry run - nothing removed\n"))
+        return
+    if not yes and input(f" {yellow(ARROW)} Remove these images? [y/N] ").strip().lower() != "y":
+        print(dim("\n Aborted.\n"))
+        return
+    print()
+    removed = 0
+    for label, i in zip(labels, imgs):
+        targets = i["names"] or [i["id"]]
+        ok, _ = step(f"Removing {label}", lambda t=targets: [run(["podman", "rmi", x]) for x in t])
+        removed += bool(ok)
+    print(f"\n {green(OK)} {bold(f'removed {removed} of {len(imgs)} image(s)')}\n")
+
+
+def cleanup(args):
+    if args.prune_unused:
+        clean_unused(args.keep, args.yes, False)
+    elif args.prune:
+        prune_images()
+
+
+def clean(args):
+    banner("clean")
+    clean_unused(args.keep, args.yes, args.dry_run)
+
+
 def update(args):
     banner("update")
     results = check(args.all, args.names or None)
@@ -257,8 +329,8 @@ def update(args):
     todo = [r for r in results if r["status"] in wanted]
     if not todo:
         print(f" {green(OK)} {bold('Everything is up to date.')}\n")
-        if args.prune:
-            prune_images()
+        if args.prune or args.prune_unused:
+            cleanup(args)
             print()
         return
     names = ", ".join(bold(r["name"]) for r in todo)
@@ -283,9 +355,9 @@ def update(args):
                 break
         (done if all_ok else failed).append(r["name"])
 
-    if args.prune:
+    if args.prune or args.prune_unused:
         print()
-        prune_images()
+        cleanup(args)
 
     print()
     if done:
@@ -310,12 +382,23 @@ def main():
     u.add_argument("-y", "--yes", action="store_true", help="skip confirmation")
     u.add_argument("--rebuild", action="store_true", help="also rebuild locally built compose images")
     u.add_argument("--prune", action="store_true", help="remove dangling images afterwards")
+    u.add_argument("--prune-unused", action="store_true",
+                   help="remove every image no container uses (asks first unless --yes)")
+    u.add_argument("--keep", action="append", default=[], metavar="TEXT",
+                   help="with --prune-unused: never remove images whose name contains TEXT (repeatable)")
     u.add_argument("names", nargs="*")
+    k = sub.add_parser("clean", help="remove images no container uses")
+    k.add_argument("-y", "--yes", action="store_true", help="skip confirmation")
+    k.add_argument("--dry-run", action="store_true", help="only list what would be removed")
+    k.add_argument("--keep", action="append", default=[], metavar="TEXT",
+                   help="never remove images whose name contains TEXT (repeatable)")
     args = ap.parse_args()
 
     try:
         if args.cmd == "update":
             update(args)
+        elif args.cmd == "clean":
+            clean(args)
         else:
             banner("check")
             a = args if args.cmd == "check" else argparse.Namespace(all=False, names=[])
